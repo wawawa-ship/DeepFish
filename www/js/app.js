@@ -4,7 +4,7 @@
 (function () {
   "use strict";
 
-  var AppVersion = "1.25.18";
+  var AppVersion = "1.25.25";
   window.APP_VERSION = AppVersion;
 
   var $ = function (id) { return document.getElementById(id); };
@@ -4155,6 +4155,105 @@
     });
   }
 
+
+  /* 把任意 blob 交给系统保存（安卓走分享面板，浏览器走下载） */
+
+
+  /* Blob → 纯 base64（不带 data: 前缀） */
+  function blobToBase64(blob) {
+    return new Promise(function (resolve, reject) {
+      var reader = new FileReader();
+      reader.onload = function () {
+        var s = String(reader.result || "");
+        var i = s.indexOf(",");
+        resolve(i >= 0 ? s.slice(i + 1) : s);
+      };
+      reader.onerror = function () { reject(new Error("读取数据失败")); };
+      reader.readAsDataURL(blob);
+    });
+  }
+
+  function errText(e) {
+    if (!e) return "未知错误";
+    if (typeof e === "string") return e;
+    var parts = [];
+    if (e.message) parts.push(e.message);
+    if (e.code) parts.push("code=" + e.code);
+    if (e.errorMessage) parts.push(e.errorMessage);
+    return parts.length ? parts.join(" / ") : String(e);
+  }
+
+  /* 兜底：分享面板打不开时，直接写进公共 Documents 目录 */
+  function saveToDocuments(blob, name, onFail) {
+    var cap = window.Capacitor;
+    var FS = cap && cap.Plugins && cap.Plugins.Filesystem;
+    if (!FS) { if (onFail) onFail("没有文件系统插件"); return; }
+
+    blobToBase64(blob).then(function (b64) {
+      return FS.writeFile({
+        path: name,
+        data: b64,
+        directory: "DOCUMENTS"
+      });
+    }).then(function (r) {
+      toast("已保存到 Documents/" + name, 4000);
+    }).catch(function (e2) {
+      if (onFail) onFail(errText(e2));
+    });
+  }
+
+  function exportBlob(blob, name) {
+    var applied = false;
+
+    if (isNative()) {
+      try {
+        var cap = window.Capacitor;
+        var FS = cap.Plugins && cap.Plugins.Filesystem;
+        var Share = cap.Plugins && cap.Plugins.Share;
+
+        if (FS && Share) {
+          applied = true;
+
+          blobToBase64(blob).then(function (b64) {
+            return FS.writeFile({
+              path: name,
+              data: b64,
+              directory: "CACHE"
+            });
+          }).then(function (res) {
+              return Share.share({
+                title: "保存导出文件",
+                files: [res.uri],
+                dialogTitle: "保存「" + name + "」"
+              });
+            }).then(function () {
+              toast("已保存", 2200);
+            }).catch(function (err) {
+              console.warn(err);
+              // 分享面板打不开 → 直接往公共 Documents 目录写一份
+              saveToDocuments(blob, name, function (e2) {
+                toast("保存失败：" + errText(err) + " / " + e2, 6000);
+              });
+            });
+        }
+      } catch (e) { applied = false; }
+    }
+
+    if (!applied) {
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement("a");
+      a.href = url;
+      a.download = name;
+      a.style.display = "none";
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(function () {
+        if (a.parentNode) a.parentNode.removeChild(a);
+        URL.revokeObjectURL(url);
+      }, 1500);
+    }
+  }
+
   function doExport(noKey) {
     var pack = Store.exportFile(!noKey);
     var applied = false;
@@ -4166,23 +4265,40 @@
         var Share = cap.Plugins && cap.Plugins.Share;
         if (FS) {
           applied = true;
+
+          // 先写到应用缓存（作为中转），再用系统「分享 → 保存到文件」让用户自己选位置。
+          // 这样不需要存储权限，Android 11+ 也能存到任意目录。
+          // Capacitor 6 语义：不传 encoding 时，data 会被当成 base64 解码后写入。
+          // 所以这里必须先自己编成 base64（UTF-8 的 base64）。
           FS.writeFile({
             path: pack.name,
             data: b64EncodeUnicode(pack.json),
-            directory: "CACHE",
-            encoding: "base64"
+            directory: "CACHE"
           }).then(function (res) {
-            if (Share) {
+            if (Share && res && res.uri) {
+              // 注意：分享「文件」必须用 files 数组，
+              // 用 url 只是把一段文本/链接丢出去，接收方拿不到文件。
               return Share.share({
                 title: "保存备份文件",
-                url: res.uri,
+                files: [res.uri],
                 dialogTitle: "保存「" + pack.name + "」"
+              }).then(function () {
+                toast("备份已保存", 2200);
+              }).catch(function (err) {
+                console.warn(err);
+                saveToDocuments(new Blob([pack.json], { type: "application/json" }), pack.name,
+                  function (e2) {
+                    toast("保存失败：" + errText(err) + " / " + e2, 6000);
+                  });
               });
             }
-            toast("已保存到应用缓存目录");
+
+            toast("已写入应用缓存，可在分享面板里另存", 2600);
           }).catch(function (e) {
             console.warn(e);
+            // 原生写入失败 → 退回浏览器下载（桌面浏览器可用）
             downloadBlob(pack.name, pack.json);
+            toast("导出受限，请用「分享」保存", 2600);
           });
         }
       } catch (e) { applied = false; }
@@ -4193,6 +4309,247 @@
       toast("备份已导出（" + Math.round(pack.size / 1024) + " KB）");
     }
     Store.saveImmediate();
+  }
+
+
+  /* ==================================================================
+     导出为 DeepSeek 官方 v3 格式（可被官方 App / 网页版导入）
+     格式参考官方导出包：
+       manifest.json        {"export_format_version":3}
+       user.json            {user_id,email,mobile,oauth_profiles}
+       chat_sessions/<uuid>.json
+         { id,title,pinned,current_message_id,inserted_at,updated_at,
+           messages:[{ id,parent_id,role,status,thinking_enabled,
+                       search_enabled,accumulated_token_usage,inserted_at,
+                       fragments:[{type,content,...}] }] }
+     fragments 类型：REQUEST / RESPONSE / THINK
+     ================================================================== */
+
+  function isoTime(ts) {
+    var d = new Date(ts || Date.now());
+    return d.toISOString();
+  }
+
+  /* 由任意字符串生成稳定的 UUID（同一会话每次导出得到同一个 id） */
+  function stableUuid(seed) {
+    var h1 = 0x811c9dc5, h2 = 0xc2b2ae35, h3 = 0x27d4eb2f, h4 = 0x165667b1;
+    var s = String(seed || "");
+    for (var i = 0; i < s.length; i++) {
+      var c = s.charCodeAt(i);
+      h1 = (h1 ^ c) * 0x01000193;
+      h2 = (h2 ^ c) * 0x85ebca6b;
+      h3 = (h3 ^ c) * 0xc2b2ae35;
+      h4 = (h4 ^ c) * 0x27d4eb2f;
+    }
+    function hex(n) {
+      var v = (n >>> 0).toString(16);
+      while (v.length < 8) v = "0" + v;
+      return v;
+    }
+    var all = hex(h1) + hex(h2) + hex(h3) + hex(h4);
+    return all.slice(0, 8) + "-" + all.slice(8, 12) + "-4" + all.slice(13, 16) +
+      "-a" + all.slice(17, 20) + "-" + all.slice(20, 32);
+  }
+
+  function buildOfficialSession(ss) {
+    var msgs = [];
+    var nextId = 1;
+    var lastId = null;
+
+    var turns = Store.visibleTurns(ss);
+
+    turns.forEach(function (turn) {
+      if (!turn || !turn.edits || !turn.edits.length) return;
+      var edit = turn.edits[turn.activeEdit] || turn.edits[0];
+      if (!edit) return;
+
+      var text = String(edit.text || "").trim();
+      var hasAttach = (edit.images && edit.images.length) || (edit.files && edit.files.length);
+      if (!text && !hasAttach) return;
+
+      // ---- 用户消息 ----
+      var uid = nextId++;
+      var uFrags = [];
+      if (text) uFrags.push({ type: "REQUEST", content: text });
+
+      if (hasAttach) {
+        var fileList = [];
+        (edit.files || []).forEach(function (f, fi) {
+          fileList.push({
+            id: stableUuid((f && f.name ? f.name : "file") + fi),
+            file_name: (f && f.name) || ("附件" + (fi + 1)),
+            file_size: (f && f.size) || 0
+          });
+        });
+        (edit.images || []).forEach(function (im, ii) {
+          fileList.push({
+            id: stableUuid("img" + ii + String(im).length),
+            file_name: "image_" + (ii + 1) + ".jpg",
+            file_size: 0
+          });
+        });
+        if (fileList.length) uFrags.push({ type: "FILE", files: fileList });
+      }
+
+      msgs.push({
+        id: uid,
+        parent_id: lastId,
+        role: "USER",
+        status: "FINISHED",
+        thinking_enabled: false,
+        search_enabled: false,
+        accumulated_token_usage: 0,
+        inserted_at: isoTime(edit.createdAt || turn.createdAt),
+        fragments: uFrags
+      });
+      lastId = uid;
+
+      // ---- 助手消息 ----
+      var reply = (edit.replies || [])[edit.activeReply] || (edit.replies || [])[0];
+      if (!reply || reply.error || !reply.content) return;
+
+      var aid = nextId++;
+      var aFrags = [];
+
+      if (reply.reasoning) {
+        aFrags.push({ type: "THINK", content: String(reply.reasoning), elapsed_secs: 0 });
+      }
+      aFrags.push({ type: "RESPONSE", content: String(reply.content) });
+
+      var usage = reply.usage || {};
+      msgs.push({
+        id: aid,
+        parent_id: uid,
+        role: "ASSISTANT",
+        status: "FINISHED",
+        thinking_enabled: !!reply.reasoning,
+        search_enabled: false,
+        accumulated_token_usage: usage.completion_tokens || 0,
+        inserted_at: isoTime(reply.createdAt || edit.createdAt),
+        fragments: aFrags
+      });
+      lastId = aid;
+    });
+
+    return {
+      id: stableUuid(ss.id || ss.title || String(Math.random())),
+      title: String(ss.title || "未命名对话").slice(0, 200),
+      pinned: false,
+      current_message_id: lastId || 0,
+      inserted_at: isoTime(ss.createdAt),
+      updated_at: isoTime(ss.updatedAt),
+      messages: msgs
+    };
+  }
+
+
+  /* 按官方 schema 的规则自检，尽量在导出阶段就发现不合法数据 */
+  function selfCheckOfficial(sessions) {
+    var problems = [];
+    var TIME_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/;
+
+    function isTime(v) {
+      if (typeof v !== "string" || !TIME_RE.test(v)) return false;
+      var d = new Date(v);
+      return !isNaN(d.getTime());
+    }
+    function isCount(v) {
+      return typeof v === "number" && isFinite(v) && v >= 0 && Math.floor(v) === v;
+    }
+
+    sessions.forEach(function (s, si) {
+      if (!s.id || !/^[^/\\]+$/.test(s.id)) problems.push("会话" + si + ": id 非法");
+      if (s.title !== null && typeof s.title !== "string") problems.push("会话" + si + ": title 非字符串");
+      if (!isCount(s.current_message_id)) problems.push("会话" + si + ": current_message_id 非法");
+      if (!isTime(s.inserted_at)) problems.push("会话" + si + ": inserted_at 非法");
+      if (!isTime(s.updated_at)) problems.push("会话" + si + ": updated_at 非法");
+
+      (s.messages || []).forEach(function (m) {
+        if (!isCount(m.id)) problems.push("会话" + si + " 消息" + m.id + ": id 非法");
+        if (m.parent_id !== null && !isCount(m.parent_id)) problems.push("会话" + si + " 消息" + m.id + ": parent_id 非法");
+        if (m.role !== "USER" && m.role !== "ASSISTANT") problems.push("会话" + si + " 消息" + m.id + ": role 非法");
+        if (!isTime(m.inserted_at)) problems.push("会话" + si + " 消息" + m.id + ": inserted_at 非法");
+        if (typeof m.thinking_enabled !== "boolean") problems.push("会话" + si + " 消息" + m.id + ": thinking_enabled 非布尔");
+        if (typeof m.search_enabled !== "boolean") problems.push("会话" + si + " 消息" + m.id + ": search_enabled 非布尔");
+        if (!isCount(m.accumulated_token_usage)) problems.push("会话" + si + " 消息" + m.id + ": token_usage 非法");
+
+        (m.fragments || []).forEach(function (f, fi) {
+          var t = f.type;
+          if (["REQUEST", "RESPONSE", "TEMPLATE_RESPONSE"].indexOf(t) === -1 &&
+              t !== "THINK") {
+            problems.push("会话" + si + " 消息" + m.id + " 片段" + fi + ": 类型 " + t + " 未支持");
+          }
+          if (typeof f.content !== "string") problems.push("会话" + si + " 消息" + m.id + " 片段" + fi + ": content 非字符串");
+        });
+      });
+    });
+
+    return problems;
+  }
+
+  function buildOfficialZip() {
+    if (!window.DSZip) throw new Error("缺少 ZIP 模块");
+
+    var files = [];
+    files.push({ name: "manifest.json", data: JSON.stringify({ export_format_version: 3 }) });
+
+    var count = 0;
+    var index = [];
+    var built = [];
+
+    // 官方要求条目顺序：manifest → user → 全部会话 → chat_session_index.json
+    (state.sessions || []).forEach(function (ss) {
+      var one = buildOfficialSession(ss);
+      if (!one.messages.length) return;
+      count++;
+      built.push(one);
+      files.push({
+        name: "chat_sessions/" + one.id + ".json",
+        data: JSON.stringify(one)
+      });
+      index.push({
+        id: one.id,
+        title: one.title,
+        pinned: !!one.pinned,
+        message_count: one.messages.length,
+        inserted_at: one.inserted_at,
+        updated_at: one.updated_at
+      });
+    });
+
+    // 这个索引文件官方导入时是必需的，缺了会报「文件格式错误」
+    files.push({
+      name: "chat_session_index.json",
+      data: JSON.stringify(index)
+    });
+
+    var bytes = DSZip.build(files);
+    return { blob: new Blob([bytes], { type: "application/zip" }), count: count, sessions: built };
+  }
+
+  function doExportOfficial() {
+    var pack;
+    try {
+      pack = buildOfficialZip();
+    } catch (e) {
+      toast("生成失败：" + (e && e.message ? e.message : e), 3000);
+      return;
+    }
+
+    if (!pack.count) { toast("没有可以导出的对话", 2200); return; }
+
+    // 自检：有不符合官方 schema 的地方先告诉用户
+    try {
+      var problems = selfCheckOfficial(pack.sessions || []);
+      if (problems.length) {
+        console.warn("官方格式自检问题：", problems);
+        toast("自检发现 " + problems.length + " 处问题：" + problems[0], 5000);
+      }
+    } catch (e) { /* 自检失败不影响导出 */ }
+
+    var name = "deepseek_data-" + new Date().toISOString().slice(0, 10) + ".zip";
+    exportBlob(pack.blob, name);
+    toast("已生成 " + pack.count + " 个对话的官方格式包", 2400);
   }
 
   function readFileText(file) {
@@ -4705,6 +5062,13 @@
 
     // 数据
     $("btnExport").addEventListener("click", showExportDialog);
+    $("btnExportOfficial").addEventListener("click", function () {
+      confirmDialog("导出官方格式？",
+        "会生成 DeepSeek 官方 v3 压缩包，可以在官方 App 或网页版的「导入」里恢复这些对话。\n\n只包含对话内容，不含角色卡和背景图。",
+        "开始导出").then(function (ok) {
+          if (ok) doExportOfficial();
+        });
+    });
     $("btnImport").addEventListener("click", function () {
       $("fileImport").value = "";
       $("fileImport").click();

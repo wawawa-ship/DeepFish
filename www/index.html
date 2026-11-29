@@ -858,13 +858,17 @@
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>
           导出备份文件
         </button>
+        <button class="wide-btn" id="btnExportOfficial" type="button">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM4 10h16M9 5v5"/></svg>
+          导出官方格式（可导入官方 App）
+        </button>
         <button class="wide-btn" id="btnImport" type="button">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21V9M7 14l5-5 5 5M5 3h14"/></svg>
           导入备份文件
         </button>
       </div>
       <input id="fileImport" type="file" accept=".json,application/json" hidden>
-      <div class="field-tip spaced">备份为 JSON，含全部对话、角色设定、头像与背景。</div>
+      <div class="field-tip spaced">「导出备份文件」是 DeepFish 自己的格式，只能用本 App 导入。<br>「导出官方格式」生成 DeepSeek 官方 v3 压缩包，可以在官方 App / 网页版的导入里恢复对话。</div>
       <label class="switch-row">
         <span>自动保留本机快照<em>最多 7 份，用于误删恢复</em></span>
         <input id="setAutoSnap" type="checkbox" checked>
@@ -929,6 +933,7 @@
 
 <script src="js/md.js"></script>
 <script src="js/dszip.js"></script>
+<script src="js/zipwrite.js"></script>
 <script src="js/store.js"></script>
 <script src="js/api.js"></script>
 <script src="js/ncm.js"></script>

@@ -1,5 +1,5 @@
 /* Service Worker：离线可打开，接口请求永不缓存 */
-var CACHE = "deepfish-v1.25.18";
+var CACHE = "deepfish-v1.25.25";
 var ASSETS = [
   "./",
   "./index.html",
