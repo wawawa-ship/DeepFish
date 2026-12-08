@@ -1,0 +1,954 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#0b1220">
+<meta name="description" content="DeepFish —— 可以自定义角色的 DeepSeek 手机客户端">
+<meta name="format-detection" content="telephone=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="DeepFish">
+<title>DeepFish</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
+<link rel="icon" type="image/png" sizes="16x16" href="icons/favicon-16.png">
+<link rel="apple-touch-icon" sizes="180x180" href="icons/apple-touch-icon-180.png">
+<link rel="stylesheet" href="css/app.css">
+<script>
+/* 启动诊断：任何脚本/运行时错误都会显示在屏幕顶部 */
+(function () {
+  window.__fatal = function (msg) {
+    try {
+      var el = document.getElementById("fatalBar");
+      if (!el) {
+        el = document.createElement("div");
+        el.id = "fatalBar";
+        el.setAttribute("style",
+          "position:fixed;left:0;right:0;top:0;z-index:99999;background:#7f1d1d;color:#fecaca;" +
+          "font:12px/1.55 monospace;padding:8px 10px;max-height:46vh;overflow:auto;" +
+          "white-space:pre-wrap;word-break:break-all");
+        (document.body || document.documentElement).appendChild(el);
+      }
+      el.textContent = msg;
+    } catch (e) { }
+  };
+  window.addEventListener("error", function (e) {
+    // 图片加载/清空失败不是致命错误，别弹红条
+    if (e.target && e.target.tagName === "IMG") return;
+
+    if (e.target && e.target.tagName === "SCRIPT") {
+      window.__fatal("脚本加载失败：" + (e.target.src || "unknown"));
+      return;
+    }
+    window.__fatal("运行错误：" + (e.message || e.type) +
+      "\n@" + String(e.filename || "").split("/").pop() + ":" + e.lineno);
+  }, true);
+  window.addEventListener("unhandledrejection", function (e) {
+    var r = e.reason;
+    window.__fatal("异步错误：" + ((r && r.message) || String(r)));
+  });
+  window.__bootTimer = setTimeout(function () {
+    var m = document.getElementById("messages");
+    if (!m || m.children.length === 0) {
+      window.__fatal("启动超时：2.6 秒内没有渲染出界面。\n请把本段文字截图反馈。");
+    }
+  }, 2600);
+})();
+</script>
+</head>
+<body>
+
+<!-- ============ 主界面 ============ -->
+<div class="app" id="app">
+
+  <header class="topbar">
+    <button class="icon-btn" id="btnMenu" type="button" aria-label="会话列表">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h11"/></svg>
+    </button>
+
+    <button class="topbar-mid" id="btnPersona" type="button" aria-label="角色设定">
+      <img class="top-avatar" id="topAvatar" src="icons/avatar-256.png" alt="">
+      <span class="top-text">
+        <span class="topbar-title" id="chatTitle">新对话</span>
+        <span class="topbar-sub">
+          <span class="dot"></span>
+          <span id="personaNameTop">DeepFish</span>
+          <span class="sep">·</span>
+          <span id="modelName">DeepSeek</span>
+        </span>
+      </span>
+    </button>
+
+    <button class="icon-btn" id="btnAutoRead" type="button" aria-label="自动朗读" aria-pressed="false">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5L6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 010 7M18.5 5.5a9 9 0 010 13"/></svg>
+    </button>
+
+    <button class="icon-btn" id="btnNew" type="button" aria-label="新建对话">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+    </button>
+  </header>
+
+  <main class="chat" id="chat">
+    <div class="messages" id="messages"></div>
+  </main>
+
+  <footer class="composer" id="composer">
+    <button class="scroll-bottom hidden" id="btnScrollBottom" type="button" aria-label="回到底部">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M6 13l6 6 6-6"/></svg>
+    </button>
+    <div class="composer-box" id="composerBox">
+      <div class="attach-strip" id="attachStrip" hidden></div>
+      <textarea id="input" rows="1" placeholder="发消息…" enterkeyhint="send"
+                autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"></textarea>
+      <div class="composer-bar">
+        <button class="pill" id="btnThink" type="button" aria-pressed="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.9 5.6L19.5 10l-5.6 1.9L12 17.5l-1.9-5.6L4.5 10l5.6-1.4z"/><path d="M18.5 16.5l.7 2 2 .7-2 .7-.7 2-.7-2-2-.7 2-.7z"/></svg>
+          <span>深度思考</span>
+        </button>
+        <button class="pill" id="btnSearch" type="button" aria-pressed="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8M12 3c2.5 2.5 3.8 5.7 3.8 9s-1.3 6.5-3.8 9c-2.5-2.5-3.8-5.7-3.8-9S9.5 5.5 12 3z"/></svg>
+          <span>智能搜索</span>
+        </button>
+        <span class="flex-spacer"></span>
+        <button class="round-icon" id="btnAttach" type="button" aria-label="添加图片或文件">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+        </button>
+        <button class="send-btn" id="btnSend" type="button" aria-label="发送">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg>
+        </button>
+        <button class="send-btn stop" id="btnStop" type="button" aria-label="停止生成">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2.5"/></svg>
+        </button>
+      </div>
+    </div>
+    <div class="voice-bar" id="voiceBar" hidden>
+      <span class="voice-dot"></span>
+      <span id="voiceText">正在听…</span>
+    </div>
+    <div class="composer-hint" id="composerHint"></div>
+  </footer>
+</div>
+
+<!-- ============ 会话抽屉 ============ -->
+<div class="scrim" id="scrim" hidden></div>
+
+<aside class="drawer" id="drawer" aria-hidden="true">
+  <div class="drawer-head">
+    <div class="drawer-brand">
+      <img src="icons/avatar-256.png" alt="" class="brand-avatar" id="brandAvatar">
+      <div>
+        <div class="brand-name">
+          DeepFish
+          <button class="brand-fav" id="btnFavOpen" type="button" aria-label="收藏夹">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4.5l2.4 4.9 5.4.8-3.9 3.8.9 5.4-4.8-2.5-4.8 2.5.9-5.4L4.2 10.2l5.4-.8z"/></svg>
+          </button>
+        </div>
+        <div class="brand-sub" id="brandSub">DeepSeek 手机助手</div>
+      </div>
+    </div>
+    <button class="disc-btn" id="btnDiscBox" type="button" aria-label="唱片箱">
+      <img src="icons/disc-default.jpg" alt="" id="discBtnCover">
+    </button>
+    <button class="icon-btn ghost" id="btnDrawerClose" type="button" aria-label="关闭">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+    </button>
+  </div>
+
+  <div class="drawer-tools">
+    <button class="drawer-search" id="btnSearchOpen" type="button">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>
+      <span>搜索对话</span>
+    </button>
+    <button class="icon-btn ghost" id="btnBulk" type="button" aria-label="批量管理">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="7" r="1.6"/><circle cx="6" cy="12" r="1.6"/><circle cx="6" cy="17" r="1.6"/><path d="M11 7h9M11 12h9M11 17h9"/></svg>
+    </button>
+  </div>
+
+  <div class="drawer-list" id="sessionList"></div>
+
+  <div class="bulk-bar" id="bulkBar" hidden>
+    <button type="button" data-bulk="pin">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4h6l-1 6 3 3v2h-4.5V21l-.5 1-.5-1v-6H7v-2l3-3z"/></svg>
+      置顶
+    </button>
+    <button type="button" class="danger" data-bulk="del">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V5h6v2M6 7l1 13h10l1-13"/></svg>
+      删除
+    </button>
+  </div>
+
+  <div class="drawer-foot">
+    <button class="drawer-item" id="btnImportOpen" type="button">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>
+      <span>导入 DeepSeek 对话</span>
+      <svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
+    </button>
+    <button class="drawer-item" id="btnSettings" type="button">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 11-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 11-4 0v-.09A1.65 1.65 0 008.6 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 11-2.83-2.83l.06-.06a1.65 1.65 0 00.33-1.82 1.65 1.65 0 00-1.51-1H3a2 2 0 110-4h.09A1.65 1.65 0 004.6 8.6a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 112.83-2.83l.06.06a1.65 1.65 0 001.82.33H9a1.65 1.65 0 001-1.51V3a2 2 0 114 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 112.83 2.83l-.06.06a1.65 1.65 0 00-.33 1.82V9a1.65 1.65 0 001.51 1H21a2 2 0 110 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg>
+      <span>设置与数据</span>
+      <svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
+    </button>
+  </div>
+</aside>
+
+
+<!-- ============ 唱片箱 ============ -->
+<section class="disc-page" id="discPage" aria-hidden="true">
+  <div class="disc-bg" id="discBg"></div>
+
+  <header class="disc-head">
+    <button class="icon-btn" id="btnDiscBack" type="button" aria-label="收起">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+    </button>
+    <div class="disc-head-title" id="discHeadTitle">
+      <span class="dht-main" id="dhtMain">唱片箱</span>
+      <span class="dht-sub" id="dhtSub"></span>
+    </div>
+    <button class="icon-btn" id="btnDiscList" type="button" aria-label="唱片列表">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+    </button>
+  </header>
+
+  <div class="disc-stage">
+    <div class="disc-arm"></div>
+
+    <!-- 歌词层：和唱片共用同一块区域，点击互相切换 -->
+    <div class="lyric-layer" id="lyricLayer">
+      <div class="lyric-body" id="lyricBody"></div>
+    </div>
+
+    <div class="disc-vinyl" id="discVinyl">
+      <div class="disc-grooves"></div>
+      <img id="discCover" class="disc-cover" src="icons/disc-default.jpg" alt="">
+    </div>
+  </div>
+
+  <div class="disc-info-row">
+    <div class="disc-meta">
+      <div class="disc-song" id="discSongName">唱片箱</div>
+      <div class="disc-sub" id="discSongSub">添加一首歌，或者录一段声音</div>
+    </div>
+
+    <div class="disc-tools">
+      <button class="disc-tool" id="btnLyricTrans" type="button" hidden>译</button>
+      <button class="disc-tool" id="btnLyricMore" type="button" hidden>…</button>
+      <button class="disc-mini" id="btnDiscLike" type="button" aria-label="喜欢">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20s-7-4.6-7-9.6A4.4 4.4 0 0112 7a4.4 4.4 0 017 3.4C19 15.4 12 20 12 20z"/></svg>
+      </button>
+      <button class="disc-mini" id="btnDiscComment" type="button" aria-label="评论">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/></svg>
+      </button>
+    </div>
+  </div>
+
+  <div class="disc-progress">
+    <input type="range" id="discSeek" min="0" max="1000" value="0" step="1">
+    <div class="disc-times">
+      <span id="discCur">00:00</span>
+      <span id="discDur">00:00</span>
+    </div>
+  </div>
+
+  <div class="disc-controls">
+    <button class="disc-ctl" id="btnDiscPrev" type="button" aria-label="上一首">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5v14M19 5l-9 7 9 7z"/></svg>
+    </button>
+    <button class="disc-ctl main" id="btnDiscPlay" type="button" aria-label="播放">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5l11 7-11 7z"/></svg>
+    </button>
+    <button class="disc-ctl" id="btnDiscNext" type="button" aria-label="下一首">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 5v14M5 5l9 7-9 7z"/></svg>
+    </button>
+    <button class="disc-ctl small" id="btnDiscMode" type="button" aria-label="播放模式">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V7h12l-3-3M20 15v2H8l3 3"/></svg>
+    </button>
+  </div>
+
+
+
+  <!-- 唱片抽屉列表 -->
+  <div class="disc-drawer" id="discList" hidden>
+    <div class="disc-drawer-head">
+      <span>我的唱片</span>
+      <button class="icon-btn ghost" id="btnDiscListClose" type="button" aria-label="关闭">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+    <div class="disc-drawer-actions">
+      <button class="disc-act" id="btnDiscAlbums" type="button">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
+        专辑
+      </button>
+      <button class="disc-act" id="btnDiscAdd" type="button">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+        添加唱片
+      </button>
+      <button class="disc-act" id="btnDiscRecord" type="button">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r="8"/></svg>
+        录音
+      </button>
+    </div>
+    <div class="disc-drawer-body" id="discListBody"></div>
+  </div>
+
+  <!-- 评论 -->
+  <div class="disc-drawer" id="discComments" hidden>
+    <div class="disc-drawer-head">
+      <span id="discCommentTitle">评论</span>
+      <button class="icon-btn ghost" id="btnDiscCommentClose" type="button" aria-label="关闭">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+    <div class="disc-me">
+      <button class="disc-me-btn" id="btnEditProfile" type="button">
+        <img id="discMeAvatar" src="icons/user-default.png" alt="">
+        <span id="discMeName">User</span>
+        <svg class="me-edit" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L18 10a2.8 2.8 0 10-4-4L4 16z"/></svg>
+      </button>
+    </div>
+    <div class="disc-drawer-body" id="discCommentBody"></div>
+    <div class="disc-comment-input">
+      <input class="text-input" id="discCommentInput" type="text" placeholder="说点什么…" maxlength="200" autocomplete="off">
+      <button class="wide-btn primary" id="btnDiscCommentSend" type="button">发送</button>
+    </div>
+    <div class="disc-comment-invite">
+      <button class="wide-btn" id="btnInviteComment" type="button">邀请他过来评论</button>
+    </div>
+  </div>
+</section>
+
+
+<!-- 歌词编辑（带播放进度条与时间戳录入） -->
+<section class="sheet" id="lyricSheet" aria-hidden="true">
+  <div class="sheet-head">
+    <button class="icon-btn" id="btnLyricSheetClose" type="button" aria-label="关闭">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+    </button>
+    <div class="sheet-title">编辑歌词</div>
+    <button class="le-save" id="btnLyricSave" type="button">保存</button>
+  </div>
+
+  <div class="sheet-body le-body">
+    <div class="le-player">
+      <input type="range" id="leSeek" min="0" max="1000" value="0" step="1">
+      <div class="le-row">
+        <span class="le-time" id="leCur">00:00</span>
+        <button class="le-play" id="lePlay" type="button" aria-label="播放">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5l11 7-11 7z"/></svg>
+        </button>
+        <span class="le-time" id="leDur">00:00</span>
+      </div>
+    </div>
+
+    <div class="field-tip">
+      播放到想要的位置后按暂停，时间戳会自动加到最后一行；每一行的时间戳都可以点 × 删掉。
+    </div>
+
+    <div class="le-lines" id="leLines"></div>
+
+    <div class="group-title">整段粘贴（可选）</div>
+    <textarea class="lyric-textarea" id="lyricInput" placeholder="[00:12.50]第一句&#10;[00:18.00]第二句" spellcheck="false"></textarea>
+  </div>
+</section>
+
+<!-- 歌词选项 -->
+<section class="sheet" id="lyricMenuSheet" aria-hidden="true">
+  <div class="sheet-head">
+    <button class="icon-btn" id="btnLyricMenuClose" type="button" aria-label="关闭">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+    </button>
+    <div class="sheet-title">歌词设置</div>
+  </div>
+  <div class="sheet-body">
+    <button class="wide-btn primary" id="btnLyricStampMode" type="button">设置歌词时间戳</button>
+    <div class="field-tip">打开后，点某一行歌词就会把「当前播放时间」写进去，音乐唱到那一行时它会自动滚到中间并放大。</div>
+    <div style="height:10px"></div>
+    <button class="wide-btn" id="btnLyricTransEdit" type="button">编辑译文</button>
+    <div class="field-tip">按行对应，一行原文一行译文即可。</div>
+
+    <div class="group-title">背景亮度</div>
+    <div class="lyric-bright-row">
+      <span class="lb-ico">🌑</span>
+      <input type="range" id="lyricBright" min="20" max="100" value="55" step="1">
+      <span class="lb-ico">☀️</span>
+    </div>
+    <div class="field-tip">调高能看到更多封面细节，调低更专注歌词。</div>
+  </div>
+</section>
+
+<!-- 译文编辑 -->
+<section class="sheet" id="transSheet" aria-hidden="true">
+  <div class="sheet-head">
+    <button class="icon-btn" id="btnTransClose" type="button" aria-label="关闭">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+    </button>
+    <div class="sheet-title">编辑译文</div>
+  </div>
+  <div class="sheet-body">
+    <div class="field-tip">和歌词一一对应，直接粘贴译文（不带时间戳）</div>
+    <textarea class="lyric-textarea" id="transInput" placeholder="从未如此感到糟糕&#10;我们置身于谎言之中却没有察觉" spellcheck="false"></textarea>
+    <div class="svc-actions">
+      <button class="wide-btn primary" id="btnTransSave" type="button">保存译文</button>
+    </div>
+  </div>
+</section>
+
+
+<!-- 专辑列表 -->
+<section class="sheet" id="albumSheet" aria-hidden="true">
+  <div class="sheet-head">
+    <button class="icon-btn" id="btnAlbumClose" type="button" aria-label="关闭">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+    </button>
+    <div class="sheet-title">专辑</div>
+    <button class="le-save" id="btnAlbumNew" type="button">新建</button>
+  </div>
+  <div class="sheet-body">
+    <button class="album-sort" id="btnAlbumSort" type="button">全部唱片：新的在前</button>
+    <div class="album-list" id="albumList"></div>
+  </div>
+</section>
+
+<!-- 新建专辑 -->
+<section class="sheet" id="albumNewSheet" aria-hidden="true">
+  <div class="sheet-head">
+    <button class="icon-btn" id="btnAlbumNewClose" type="button" aria-label="关闭">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+    </button>
+    <div class="sheet-title">新建专辑</div>
+  </div>
+  <div class="sheet-body">
+    <div class="group-title">名称</div>
+    <input class="text-input" id="albumNameInput" type="text" placeholder="给这张专辑起个名字" maxlength="40" autocomplete="off">
+    <div class="group-title">封面 <span class="opt">可选</span></div>
+    <div class="disc-pick-row">
+      <button class="disc-pick" id="btnAlbumCover" type="button">
+        <img id="albumCoverPreview" src="icons/disc-default.jpg" alt="">
+      </button>
+      <div class="disc-pick-tip">不选就用默认唱片图</div>
+    </div>
+    <input id="albumCoverFile" type="file" accept="image/*" hidden>
+    <input id="albumEditCoverFile" type="file" accept="image/*" hidden>
+    <div class="svc-actions">
+      <button class="wide-btn primary" id="btnAlbumCreate" type="button">创建专辑</button>
+    </div>
+  </div>
+</section>
+
+
+<!-- 邀请评论：选对话 -->
+<section class="sheet" id="inviteSheet" aria-hidden="true">
+  <div class="sheet-head">
+    <button class="icon-btn" id="btnInviteClose" type="button" aria-label="关闭">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+    </button>
+    <div class="sheet-title">邀请谁来评论</div>
+  </div>
+  <div class="sheet-body">
+    <div class="field-tip" id="inviteHint">选一个对话，下一步再写邀请词</div>
+    <div class="invite-list" id="inviteList"></div>
+  </div>
+</section>
+
+
+<!-- 我的资料 -->
+<section class="sheet" id="profileSheet" aria-hidden="true">
+  <div class="sheet-head">
+    <button class="icon-btn" id="btnProfileClose" type="button" aria-label="关闭">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+    </button>
+    <div class="sheet-title">我的资料</div>
+  </div>
+  <div class="sheet-body">
+    <div class="group-title">头像</div>
+    <div class="disc-pick-row">
+      <button class="disc-pick" id="btnProfileAvatar" type="button">
+        <img id="profileAvatarPreview" src="icons/user-default.png" alt="">
+      </button>
+      <div class="disc-pick-tip">点一下可以换头像，支持裁剪</div>
+    </div>
+    <input id="profileAvatarFile" type="file" accept="image/*" hidden>
+
+    <div class="group-title">名字</div>
+    <input class="text-input" id="profileNameInput" type="text" placeholder="User" maxlength="20" autocomplete="off">
+
+    <div class="svc-actions">
+      <button class="wide-btn primary" id="btnProfileSave" type="button">保存</button>
+    </div>
+  </div>
+</section>
+
+
+<!-- 邀请评论：第二步，写邀请词 -->
+<section class="sheet" id="inviteWriteSheet" aria-hidden="true">
+  <div class="sheet-head">
+    <button class="icon-btn" id="btnInviteWriteBack" type="button" aria-label="返回">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>
+    </button>
+    <div class="sheet-title">邀请评论</div>
+  </div>
+  <div class="sheet-body">
+    <div class="invite-target" id="inviteTarget"></div>
+
+    <div class="group-title">邀请词 <span class="opt">可选，会显示在评论区</span></div>
+    <textarea class="lyric-textarea invite-text" id="inviteText" placeholder="想对他说点什么，比如：帮我听听这首歌怎么样" spellcheck="false"></textarea>
+
+    <div class="invite-opts">
+      <label class="inv-opt"><input type="checkbox" id="inviteThink"> 深度思考</label>
+      <label class="inv-opt"><input type="checkbox" id="inviteSearch"> 联网搜索</label>
+    </div>
+    <div class="field-tip" id="inviteOptTip">默认沿用这个对话的设置，也可以临时改（Pro 模型不支持搜索）</div>
+
+    <div class="svc-actions">
+      <button class="wide-btn primary" id="btnInviteSend" type="button">发送邀请</button>
+    </div>
+  </div>
+</section>
+
+<!-- 添加唱片 -->
+<section class="sheet" id="discAddSheet" aria-hidden="true">
+  <div class="sheet-head">
+    <button class="icon-btn" id="btnDiscAddClose" type="button" aria-label="关闭">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+    </button>
+    <div class="sheet-title">添加唱片</div>
+  </div>
+  <div class="sheet-body">
+    <div class="group-title">唱片名</div>
+    <input class="text-input" id="discNameInput" type="text" placeholder="自动取文件名" maxlength="60" autocomplete="off">
+
+    <div class="group-title">作者</div>
+    <input class="text-input" id="discArtistInput" type="text" placeholder="可选，默认留空" maxlength="40" autocomplete="off">
+
+    <div class="group-title">音乐文件</div>
+    <button class="wide-btn primary" id="btnPickAudio" type="button">选择音乐文件</button>
+    <div class="field-tip" id="discAudioName">支持 mp3 / m4a / wav / ogg / flac 等</div>
+    <input id="discAudioFile" type="file" accept="*/*" hidden>
+
+    <div class="group-title">唱片图片 <span class="opt">可选</span></div>
+    <div class="disc-pick-row">
+      <button class="disc-pick" id="btnPickCover" type="button">
+        <img id="discCoverPreview" src="icons/disc-default.jpg" alt="">
+      </button>
+      <div class="disc-pick-tip">不选就用默认唱片</div>
+    </div>
+    <input id="discCoverFile" type="file" accept="image/*" hidden>
+
+    <div class="group-title">所属专辑 <span class="opt">可选</span></div>
+    <div class="album-pick" id="discAlbumPick"></div>
+
+    <div class="group-title">界面背景 <span class="opt">可选</span></div>
+    <div class="disc-pick-row">
+      <button class="disc-pick wide" id="btnDiscPickBg" type="button">
+        <img id="discBgPreview" src="icons/disc-default.jpg" alt="">
+      </button>
+      <div class="disc-pick-tip">每张唱片可以有自己的背景</div>
+    </div>
+    <input id="discBgFile" type="file" accept="image/*" hidden>
+
+    <div class="svc-actions">
+      <button class="wide-btn primary" id="btnDiscSave" type="button">保存到唱片箱</button>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 搜索 ============ -->
+<section class="sheet" id="searchPage" aria-hidden="true">
+  <div class="sheet-head">
+    <button class="icon-btn" id="btnSearchCancel" type="button" aria-label="取消搜索">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg>
+    </button>
+    <div class="sheet-title-wrap">
+      <svg class="search-ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>
+      <input id="searchInput" type="search" placeholder="搜索全部对话" autocomplete="off" spellcheck="false">
+      <button class="search-clear" id="btnSearchClear" type="button" aria-label="清空" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+  </div>
+  <div class="sheet-body">
+    <div class="search-hint" id="searchHint">输入关键词，会在所有对话的输入、思考和回复里查找</div>
+    <div class="search-list" id="searchList"></div>
+    <div class="load-more-wrap" id="searchMoreWrap" hidden>
+      <button class="load-more" id="btnSearchMore" type="button">加载更多</button>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 收藏夹 ============ -->
+<section class="sheet" id="favPage" aria-hidden="true">
+  <div class="sheet-head">
+    <button class="icon-btn" id="btnFavClose" type="button" aria-label="返回">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg>
+    </button>
+    <div class="sheet-title">收藏夹</div>
+  </div>
+  <div class="sheet-body">
+    <div class="search-hint" id="favHint">点消息右上方的星星，就能把输入或回复收藏到这里</div>
+    <div class="search-list" id="favList"></div>
+    <div class="load-more-wrap" id="favMoreWrap" hidden>
+      <button class="load-more" id="btnFavMore" type="button">加载更多</button>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 角色设定 ============ -->
+<section class="sheet" id="personaSheet" aria-hidden="true">
+  <div class="sheet-head">
+    <button class="icon-btn ghost" id="btnPersonaClose" type="button" aria-label="返回">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg>
+    </button>
+    <h2>角色设定</h2>
+    <span class="ver" id="personaScope">仅当前对话</span>
+  </div>
+
+  <div class="sheet-body">
+    <div class="persona-top">
+      <button class="persona-avatar-btn" id="btnPickAvatar" type="button" aria-label="更换头像">
+        <img id="personaAvatar" src="icons/avatar-256.png" alt="">
+        <span class="avatar-edit">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M23 19a2 2 0 01-2 2H3a2 2 0 01-2-2V8a2 2 0 012-2h4l2-3h6l2 3h4a2 2 0 012 2z"/><circle cx="12" cy="13" r="4"/></svg>
+        </span>
+      </button>
+      <p class="persona-hint">点一下头像，从相册选一张图<br>再自己拖动、缩放框选区域</p>
+    </div>
+
+    <div class="group">
+      <label class="field">
+        <span class="field-label">角色名</span>
+        <input id="personaName" type="text" placeholder="DeepFish" maxlength="20" autocomplete="off">
+      </label>
+      <label class="field">
+        <span class="field-label">角色设定 <em>系统提示词</em></span>
+        <textarea id="personaPrompt" rows="6"
+          placeholder="例如：你叫阿蓝，是一条住在深海的鱼，说话慢条斯理，喜欢用比喻……"></textarea>
+        <span class="field-tip">这段设定只作用于当前对话。写得越具体（身份、语气、口头禅、禁忌），越不容易"出戏"。</span>
+      </label>
+    </div>
+
+    <div class="group">
+      <div class="group-title">长期记忆</div>
+      <textarea id="personaMemory" rows="5"
+        placeholder="自动整理的内容会出现在这里，也可以自己补充：&#10;· 用户的名字和称呼方式&#10;· 已经发生的关键事件&#10;· 你们约定过的设定"></textarea>
+      <span class="field-tip">
+        这段会随每条消息一起发给模型。对话变长后，早期内容会被压缩进这里，
+        角色就不会因为"忘了前面发生过什么"而崩。
+      </span>
+    </div>
+
+    <div class="group">
+      <div class="group-title">聊天背景</div>
+      <div class="bg-preview" id="bgPreview"></div>
+      <div class="btn-grid two">
+        <button class="wide-btn" id="btnPickBg" type="button">选择背景图</button>
+        <button class="wide-btn" id="btnClearBg" type="button">恢复默认</button>
+      </div>
+      <span class="field-tip">背景只作用于当前对话，会随备份一起保存。</span>
+    </div>
+
+    <button class="wide-btn" id="btnResetAvatar" type="button">恢复默认头像</button>
+  </div>
+</section>
+
+<!-- ============ 导入对话 ============ -->
+<section class="sheet" id="importSheet" aria-hidden="true">
+  <div class="sheet-head">
+    <button class="icon-btn ghost" id="btnImportClose" type="button" aria-label="返回">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg>
+    </button>
+    <h2>导入对话</h2>
+    <span class="ver">搬到 DeepFish</span>
+  </div>
+
+  <div class="sheet-body">
+    <div class="group">
+      <div class="group-title">方式一 · DeepSeek 官方导出包（最完整）</div>
+      <button class="wide-btn primary" id="btnImportZip" type="button">选择 deepseek_data-*.zip</button>
+      <input id="importZipInput" type="file" accept=".zip,application/zip,application/x-zip-compressed" hidden>
+      <span class="field-tip">
+        在 DeepSeek App 的「数据管理 → 导出所有历史对话」里下载 zip，
+        选中后可以一次性把全部对话搬过来，标题、提问、回答、思考都会保留。
+      </span>
+    </div>
+
+    <div class="group">
+      <div class="group-title">方式二 · 粘贴对话文本</div>
+      <textarea id="importText" rows="7"
+        placeholder="把 DeepSeek App 里的对话复制后粘贴到这里。&#10;能识别「你 / DeepSeek / User / Assistant」这类说话人标记；&#10;没有标记时按一问一答交替切分。"></textarea>
+      <button class="wide-btn" id="btnImportText" type="button">解析并预览</button>
+      <div class="import-preview" id="importPreview" hidden></div>
+      <button class="wide-btn primary" id="btnImportConfirm" type="button" hidden>确认导入</button>
+      <span class="field-tip">解析后可以点角色标签纠正「是谁说的」，确认无误再导入。</span>
+    </div>
+
+    <div class="group">
+      <div class="group-title">方式三 · 导入文件</div>
+      <button class="wide-btn" id="btnImportFile" type="button">选择 .json / .txt / .md 文件</button>
+      <input id="importFileInput" type="file" accept=".json,.txt,.md,application/json,text/plain" hidden>
+      <span class="field-tip">支持通用 JSON（role/content 结构）与纯文本，自动识别格式。</span>
+    </div>
+
+    <div class="group">
+      <div class="group-title">方式四 · 分享链接</div>
+      <input id="importUrl" type="url" placeholder="https://chat.deepseek.com/share/..." autocomplete="off" spellcheck="false">
+      <button class="wide-btn" id="btnImportUrl" type="button">尝试抓取</button>
+      <span class="field-tip">分享页有反爬与登录校验，成功率低；建议直接用方式一。</span>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 头像裁剪 ============ -->
+<section class="cropper" id="cropper" aria-hidden="true">
+  <div class="crop-head">
+    <button class="icon-btn ghost" id="btnCropCancel" type="button" aria-label="取消">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+    </button>
+    <h2 id="cropTitle">调整头像</h2>
+    <button class="crop-ok" id="btnCropOk" type="button">完成</button>
+  </div>
+
+  <div class="crop-stage" id="cropStage">
+    <div class="crop-viewport" id="cropViewport">
+      <img id="cropImg" alt="" draggable="false">
+    </div>
+    <div class="crop-ring"></div>
+  </div>
+
+  <div class="crop-panel">
+    <div class="crop-zoom-row">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>
+      <input id="cropZoom" type="range" min="1" max="4" step="0.01" value="1">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="M16 16l4.5 4.5M11 7v8M7 11h8"/></svg>
+    </div>
+    <p class="crop-tip">拖动图片调整位置，两侧滑块缩放</p>
+    <button class="wide-btn" id="btnCropAnother" type="button">重新选一张</button>
+  </div>
+</section>
+
+<!-- ============ 设置 ============ -->
+<section class="sheet" id="settingsSheet" aria-hidden="true">
+  <div class="sheet-head">
+    <button class="icon-btn ghost" id="btnSettingsClose" type="button" aria-label="返回">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg>
+    </button>
+    <h2>设置与数据</h2>
+    <span class="ver" id="appVer"></span>
+  </div>
+
+  <div class="sheet-body">
+
+    <div class="group">
+      <div class="group-title">API 连接</div>
+      <label class="field">
+        <span class="field-label">API Key <em>仅保存在本机</em></span>
+        <div class="field-row">
+          <input id="setApiKey" type="password" placeholder="sk-..." autocomplete="off" spellcheck="false">
+          <button class="mini-btn" id="btnToggleKey" type="button">显示</button>
+        </div>
+      </label>
+      <label class="field">
+        <span class="field-label">接口地址</span>
+        <input id="setBaseUrl" type="url" placeholder="https://api.deepseek.com" autocomplete="off" spellcheck="false">
+      </label>
+      <label class="field">
+        <span class="field-label">默认模型</span>
+        <div class="seg" id="setModel">
+          <button type="button" data-v="deepseek-flash">flash</button>
+          <button type="button" data-v="deepseek-v4-pro">v4-pro</button>
+        </div>
+        <span class="field-tip">
+          <b>flash</b>：快、便宜，支持联网搜索和图片。日常问答用它。<br>
+          <b>v4-pro</b>：角色扮演、长文写作明显更稳，但贵约 4 倍，且不支持联网搜索和图片。
+        </span>
+      </label>
+      <button class="wide-btn" id="btnTestConn" type="button">测试连接</button>
+    </div>
+
+    <div class="group">
+      <div class="group-title">新对话的默认角色</div>
+      <label class="field">
+        <span class="field-label">默认角色名</span>
+        <input id="setDefName" type="text" placeholder="DeepFish" maxlength="20" autocomplete="off">
+      </label>
+      <label class="field">
+        <span class="field-label">默认角色设定</span>
+        <textarea id="setSystem" rows="3" placeholder="例如：你是一位简洁专业的助手。"></textarea>
+        <span class="field-tip">只影响之后新建的对话。已有对话可以在顶栏点头像单独改。</span>
+      </label>
+    </div>
+
+    <div class="group">
+      <div class="group-title">朗读</div>
+      <div class="field">
+        <span class="field-label">音色</span>
+        <div class="voice-fixed">暗潮 · 男声</div>
+        <span class="field-tip">
+          使用 DeepSeek 官方 TTS 接口，按字符计费。<br>
+          点回复下方的喇叭可单条朗读；打开顶栏的喇叭会在此基础上自动朗读每一条新回复。
+        </span>
+      </div>
+    </div>
+
+    <div class="group">
+      <div class="group-title">对话行为</div>
+      <label class="field">
+        <span class="field-label">上下文预算 约 <b id="ctxVal">12</b> 万字</span>
+        <input id="setCtx" type="range" min="2" max="40" step="1" value="12">
+        <span class="field-tip">
+          按<b>实际字数</b>算，不再数条数。没超出预算就会把<b>整段对话</b>都发给模型，
+          超了才自动压缩早期内容。<br>
+          官方上下文上限是 100 万 token（约 70 万字），40 万字以内都很安全。
+        </span>
+      </label>
+
+      <label class="switch-row">
+        <span>自动整理长期记忆<em>每约 10 条压缩一次，每次少量 token</em></span>
+        <input id="setAutoMemory" type="checkbox" checked>
+      </label>
+
+      <label class="switch-row">
+        <span>告诉模型当前时间<em>精确到几点几分，让它能感知现实时间</em></span>
+        <input id="setClock" type="checkbox">
+      </label>
+      <span class="field-tip" style="margin-top:-6px">
+        开启后每次请求都会带上「现在几点几分」。注意：时间一直在变会让
+        system 内容变化，前面的缓存容易失效，会比关闭时略费 token。
+      </span>
+      <label class="field">
+        <span class="field-label">随机性 temperature <b id="tempVal">1.0</b></span>
+        <input id="setTemp" type="range" min="0" max="2" step="0.1" value="1">
+      </label>
+      <label class="field">
+        <span class="field-label">最大回复长度 max_tokens <b id="maxVal">不限</b></span>
+        <input id="setMax" type="range" min="0" max="8192" step="256" value="0">
+      </label>
+    </div>
+
+    <div class="group">
+      <div class="group-title">外观</div>
+      <label class="field">
+        <span class="field-label">主题</span>
+        <div class="seg" id="setTheme">
+          <button type="button" data-v="auto">跟随系统</button>
+          <button type="button" data-v="dark">深色</button>
+          <button type="button" data-v="light">浅色</button>
+        </div>
+      </label>
+      <label class="field">
+        <span class="field-label">字号</span>
+        <div class="seg" id="setFont">
+          <button type="button" data-v="small">小</button>
+          <button type="button" data-v="normal">标准</button>
+          <button type="button" data-v="large">大</button>
+        </div>
+      </label>
+    </div>
+
+    <div class="group">
+      <div class="group-title">数据与备份</div>
+      <div class="stat-row">
+        <div class="stat"><b id="statSessions">0</b><span>对话</span></div>
+        <div class="stat"><b id="statMessages">0</b><span>消息</span></div>
+        <div class="stat"><b id="statSize">0 KB</b><span>占用</span></div>
+      </div>
+      <div class="btn-grid">
+        <button class="wide-btn primary" id="btnExport" type="button">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>
+          导出备份文件
+        </button>
+        <div class="group-title">官方格式里的 user_id <span class="opt">可留空</span></div>
+        <input class="text-input" id="officialUserIdInput" type="text"
+               placeholder="留空则自动生成" maxlength="64" autocomplete="off">
+        <div class="field-tip">填你官方账号的 user_id（在官方导出包的 user.json 里能看到），一般留空即可。</div>
+
+        <button class="wide-btn" id="btnExportOfficial" type="button">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM4 10h16M9 5v5"/></svg>
+          导出官方格式（可导入官方 App）
+        </button>
+        <button class="wide-btn" id="btnImport" type="button">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21V9M7 14l5-5 5 5M5 3h14"/></svg>
+          导入备份文件
+        </button>
+      </div>
+      <input id="fileImport" type="file" accept=".json,application/json" hidden>
+      <div class="field-tip spaced">「导出备份文件」是 DeepFish 自己的格式，只能用本 App 导入。<br>「导出官方格式」生成 DeepSeek 官方 v3 压缩包，可以在官方 App / 网页版的导入里恢复对话。</div>
+      <label class="switch-row">
+        <span>自动保留本机快照<em>最多 7 份，用于误删恢复</em></span>
+        <input id="setAutoSnap" type="checkbox" checked>
+      </label>
+      <button class="wide-btn danger" id="btnClearAll" type="button">清空全部数据</button>
+    </div>
+
+    <div class="group">
+      <div class="group-title">关于</div>
+      <button class="wide-btn" id="btnCheckUpdate" type="button">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 11-3.2-6.9M21 3v6h-6"/></svg>
+        检查更新
+      </button>
+      <p class="about" style="margin-top:12px">
+        DeepFish 是一个 GitHub 免费开源项目，非商用，与 DeepSeek 官方没有任何关系。<br>
+        角色形象由 <b>子午老师</b> 设计，作者已授权非商业使用。<br>
+        数据只保存在这台手机上，接口直连 <code>api.deepseek.com</code>。
+      </p>
+    </div>
+
+  </div>
+</section>
+
+<!-- ============ 首次启动公告 ============ -->
+<div class="notice" id="notice" hidden>
+  <div class="notice-card">
+    <img class="notice-logo" src="icons/avatar-256.png" alt="">
+    <h2>DeepFish</h2>
+    <p class="notice-sub">一个可自定义角色的 DeepSeek 客户端</p>
+    <div class="notice-body">
+      <p><b>开源与用途</b></p>
+      <p>本项目是一个 <b>GitHub 免费开源项目</b>，仅供个人学习与日常使用，<b>不用于任何商业用途</b>。</p>
+      <p><b>与官方的关系</b></p>
+      <p>DeepFish 是第三方客户端，<b>与 DeepSeek 官方没有任何隶属或合作关系</b>。你使用自己的 API Key，所有费用由你的 DeepSeek 账户结算。</p>
+      <p><b>角色形象</b></p>
+      <p>软件图标与默认头像使用的是 <b>子午老师</b> 设计的男性角色形象，<b>已获得子午老师授权</b>在本项目中使用。</p>
+      <p><b>数据说明</b></p>
+      <p>对话、角色、头像与背景全部保存在本机，不会上传到任何第三方服务器。卸载应用会一并删除，请及时导出备份。</p>
+    </div>
+    <button class="wide-btn primary" id="btnAgree" type="button">我已阅读并同意</button>
+  </div>
+</div>
+
+<!-- ============ 通用弹层 ============ -->
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<div class="modal" id="modal" hidden>
+  <div class="modal-card">
+    <h3 id="modalTitle"></h3>
+    <p id="modalMsg"></p>
+    <div class="modal-actions">
+      <button class="wide-btn" id="modalCancel" type="button">取消</button>
+      <button class="wide-btn primary" id="modalOk" type="button">确定</button>
+    </div>
+  </div>
+</div>
+
+<input id="avatarFile" type="file" accept="image/*" hidden>
+<input id="bgFile" type="file" accept="image/*" hidden>
+<input id="attachFile" type="file" multiple hidden
+  accept="image/*,text/*,application/json,application/javascript,application/xml,application/x-python,application/x-sh,application/x-httpd-php,.txt,.md,.markdown,.json,.csv,.tsv,.log,.js,.mjs,.cjs,.ts,.tsx,.jsx,.vue,.svelte,.py,.pyw,.ipynb,.java,.kt,.kts,.cs,.c,.h,.cpp,.cc,.cxx,.hpp,.go,.rs,.rb,.php,.swift,.m,.mm,.lua,.dart,.scala,.pl,.r,.html,.htm,.css,.scss,.sass,.less,.xml,.yaml,.yml,.toml,.ini,.conf,.cfg,.env,.properties,.gradle,.pro,.sh,.bash,.zsh,.fish,.ps1,.bat,.cmd,.sql,.gitignore,.editorconfig,.dockerignore,.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document">
+
+<script src="js/md.js"></script>
+<script src="js/dszip.js"></script>
+<script src="js/zipwrite.js"></script>
+<script src="js/store.js"></script>
+<script src="js/api.js"></script>
+<script src="js/ncm.js"></script>
+<script src="js/app.js"></script>
+
+<div class="img-viewer" id="imgViewer" hidden>
+  <img id="imgViewerImg" alt="">
+  <button class="img-viewer-close" id="imgViewerClose" type="button" aria-label="关闭">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+  </button>
+</div>
+</body>
+</html>
