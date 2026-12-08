@@ -19,9 +19,9 @@ android {
     signingConfigs {
         release {
             storeFile file("../../xiaolan-release.jks")
-            storePassword "xiaolan2026"
+            storePassword ""
             keyAlias "xiaolan"
-            keyPassword "xiaolan2026"
+            keyPassword ""
         }
     }
     buildTypes {
