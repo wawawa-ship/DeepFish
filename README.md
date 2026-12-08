@@ -171,7 +171,6 @@
 |---|---|
 | JDK 17 | `D:\NewNew_Tools\android-build\jdk17\jdk-17.0.21.0.2+1` |
 | Android SDK | `D:\NewNew_Tools\android-build\android-sdk` |
-| 签名文件 | `xiaolan-release.jks`（密码 `xiaolan2026`，别名 `xiaolan`） |
 
 ---
 
